@@ -1,0 +1,11 @@
+node_modules/
+.next/
+out/
+coverage/
+.env
+.env.*
+!.env.local.example
+*.log
+src/__tests__/
+.git/
+.gitignore
