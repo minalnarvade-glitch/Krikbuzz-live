@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from "react";
 
-import { getApiBaseUrl } from "@/lib/config";
+import { getWsBaseUrl } from "@/lib/config";
 import type {
   RealChatMessageItem,
   RealMatchCommentaryEntry,
@@ -10,10 +10,7 @@ import type {
 } from "@/types/live";
 
 function getRealWsUrl(externalId: string, provider = "cricketdata"): string {
-  const explicit = (process.env.NEXT_PUBLIC_WS_BASE_URL ?? "").trim().replace(/\/+$/, "");
-  const base = explicit
-    ? explicit
-    : getApiBaseUrl().replace(/^https:/i, "wss:").replace(/^http:/i, "ws:");
+  const base = getWsBaseUrl();
   return `${base}/ws/live?externalId=${encodeURIComponent(externalId)}&provider=${encodeURIComponent(provider)}`;
 }
 

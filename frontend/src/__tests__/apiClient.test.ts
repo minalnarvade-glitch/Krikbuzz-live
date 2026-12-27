@@ -1,5 +1,6 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { getApiBaseUrl, getWsBaseUrl, getWsUrl } from "@/lib/config";
 import { ApiError, apiRequest } from "@/services/apiClient";
 
 function jsonResponse(body: unknown, status: number): Response {
@@ -81,5 +82,55 @@ describe("apiClient", () => {
       code: "NETWORK_ERROR",
       message: "Unable to reach the server. Check your connection and try again.",
     });
+  });
+});
+
+describe("URL configuration fallbacks (Vercel same-origin vs local dev)", () => {
+  const originalLocation = window.location;
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    Object.defineProperty(window, "location", { value: originalLocation, configurable: true });
+  });
+
+  it("uses localhost:8000 in development when public env vars are unset", () => {
+    vi.stubEnv("NODE_ENV", "development");
+    vi.stubEnv("NEXT_PUBLIC_API_BASE_URL", "");
+    vi.stubEnv("NEXT_PUBLIC_WS_BASE_URL", "");
+
+    expect(getApiBaseUrl()).toBe("http://localhost:8000");
+    expect(getWsBaseUrl()).toBe("ws://localhost:8000");
+    expect(getWsUrl("demo", 5)).toBe("ws://localhost:8000/ws?matchId=demo&since=5");
+  });
+
+  it("uses same-origin /api and wss:// on HTTPS in production", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("NEXT_PUBLIC_API_BASE_URL", "");
+    vi.stubEnv("NEXT_PUBLIC_WS_BASE_URL", "");
+    Object.defineProperty(window, "location", {
+      value: { protocol: "https:", host: "krikbuzz-live.vercel.app" },
+      configurable: true,
+    });
+
+    expect(getApiBaseUrl()).toBe("");
+    expect(getWsBaseUrl()).toBe("wss://krikbuzz-live.vercel.app");
+    expect(getWsUrl("demo", 12)).toBe("wss://krikbuzz-live.vercel.app/ws?matchId=demo&since=12");
+  });
+
+  it("uses ws:// on HTTP in production and honors explicit overrides", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("NEXT_PUBLIC_API_BASE_URL", "");
+    vi.stubEnv("NEXT_PUBLIC_WS_BASE_URL", "");
+    Object.defineProperty(window, "location", {
+      value: { protocol: "http:", host: "localhost:3001" },
+      configurable: true,
+    });
+
+    expect(getWsBaseUrl()).toBe("ws://localhost:3001");
+
+    vi.stubEnv("NEXT_PUBLIC_API_BASE_URL", "https://api.example.com/");
+    vi.stubEnv("NEXT_PUBLIC_WS_BASE_URL", "wss://ws.example.com/");
+    expect(getApiBaseUrl()).toBe("https://api.example.com");
+    expect(getWsBaseUrl()).toBe("wss://ws.example.com");
   });
 });
