@@ -10,7 +10,7 @@
 
 ```mermaid
 flowchart TB
-    Fan["Fan Browser / Mobile\nNext.js 14 + TS + Tailwind + Zustand"]
+    Fan["Fan Browser / Mobile\nNext.js 16.5.3 + TS + Tailwind + Zustand"]
     Admin["Admin Browser\nSimulator & Ops Control"]
 
     subgraph FE["Frontend (D:\\K\\frontend)"]
@@ -36,7 +36,7 @@ flowchart TB
     end
 
     subgraph Data["Persistence & External AI"]
-        PG[("PostgreSQL 16\nSingle Source of Truth")]
+        PG[("PostgreSQL 18.6 (local)\n16 (Docker target)")]
         Gemini["Google Gemini REST API\n(optional, timeout-bounded)"]
     end
 
@@ -131,7 +131,7 @@ sequenceDiagram
 2. **Monotonic deduplication** — `ClientSubscription.send_event()` drops any `type: "ball"` frame where `seq <= last_sent_seq`.
 3. **Bounded per-client queue (`256`)** — `broadcast_match()` uses non-blocking `put_nowait()`. A slow/stalled client never delays other fans or the simulator; on overflow it closes with WebSocket code `1013` so it reconnects cleanly from its last processed `seq`.
 4. **Post-commit broadcast only** — `ball`, `commentary`, `chat_message`, and `leaderboard_update` events are emitted strictly **after** `await db.commit()` and `await db.refresh(...)`.
-5. **Frontend single-hub ownership** — `/matches/[id]` maintains **one** `useMatchWebSocket` instance with exponential backoff (`1s → 30s`), persisting `lastSeqRef` across reconnects and routing events cleanly to every child panel.
+5. **Frontend single-hub ownership** — `/matches/[id]` maintains **one** `useMatchWebSocket` instance with exponential backoff (`1s → 15s`, `MAX_RETRY_MS=15000`), persisting `lastBallSeq` across reconnects and routing events cleanly to every child panel.
 
 ---
 
@@ -152,7 +152,7 @@ All AI features share `GEMINI_API_KEY` and `GEMINI_MODEL` (`gemini-3.8-flash`), 
 - **Passwords:** `bcrypt` (12 rounds) with byte-level UTF-8 safe truncation at 72 bytes.
 - **JWT:** HS256 signed with env-only `SECRET_KEY` (no fallback; `>= 32` non-placeholder chars enforced when `ENVIRONMENT=production`).
 - **RBAC:** Public signup hard-forces `role = fan`. Protected dependencies return clean `401` (missing/invalid token) and `403` (wrong role). Admin accounts created only via `python -m db.seed` using env credentials.
-- **HTTP Hardening:** Baseline headers (`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy`) on both FastAPI and Next.js; generic `500` handler prevents stack-trace leakage.
+- **HTTP Hardening:** Baseline headers (`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy: camera=(), microphone=(self), geolocation=()`) on both FastAPI and Next.js (`microphone=(self)` allows optional same-origin Voice Ask while keeping camera, geolocation, and unrelated origins blocked); generic `500` handler prevents stack-trace leakage.
 - **Data Privacy:** Public leaderboards, chat history, and Ask Match never expose emails, password hashes, tokens, or other fans' un-scored predictions.
 - **Containers:** Non-root runtime users, `.dockerignore` files excluding `.env` and caches, Next.js `output: 'standalone'`.
 
@@ -162,7 +162,7 @@ All AI features share `GEMINI_API_KEY` and `GEMINI_MODEL` (`gemini-3.8-flash`), 
 
 | Area | Single-Process Design (Round 2) | Production Multi-Instance Path |
 |---|---|---|
-| WebSocket fan-out | In-memory `MatchWebSocketManager` | Swap `broadcast_match()` to Redis Pub/Sub per `match_id` |
+| WebSocket fan-out | In-memory `MatchWebSocketManager` | Optional `RedisWebSocketBridge` implemented (`services/redis_pubsub.py`, mock-tested; requires real Redis server & `pip install redis`) |
 | Chat rate limiter | `asyncio.Lock` + monotonic `deque` per `user_id` | Swap to Redis sorted-set / Lua sliding window |
 | Demo simulator | Already multi-worker safe via PG advisory lock | Optionally run in a dedicated worker container |
 | Commentary tasks | In-process `asyncio.Task`, drained on shutdown | Optional durable queue + retry cron for `status='failed'` |

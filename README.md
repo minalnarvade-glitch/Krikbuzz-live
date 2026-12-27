@@ -7,22 +7,23 @@ Real-time cricket platform built for the **India AI Open — Full Stack Develope
 ## Architecture Overview
 
 ```text
-Browser (Next.js 14 App Router, TypeScript, Tailwind, Zustand, Recharts)
+Browser (Next.js 16.5.3 App Router, TypeScript, Tailwind, Zustand, Recharts)
    ├── REST  (JSON + Bearer JWT)  ──► FastAPI Backend (:8000)
    └── WS    (/ws?matchId=&since=) ──► FastAPI WebSocket Manager (zero-gap replay)
-                                          ├── SQLAlchemy 2.0 Async ──► PostgreSQL 16 (:5432)
+                                          ├── SQLAlchemy 2.0 Async ──► PostgreSQL 18.6 (local) / 16 (Docker)
                                           ├── Demo Match Simulator (advisory lock)
-                                          └── Gemini API (optional, deterministic fallback)
+                                          ├── Optional Redis Pub/Sub Bridge (requires real Redis)
+                                          └── Gemini API (optional, cooldown + deterministic fallback)
 ```
 
 ## Technology Stack
-- **Backend:** Python 3.12+, FastAPI, SQLAlchemy 2.0 Async, Pydantic v2, PostgreSQL 16, Alembic, bcrypt, HS256 JWT, native WebSockets, httpx
-- **Frontend:** Next.js 16 (`16.5.3`, Active LTS, Turbopack), React 18 (`18.3.1`), TypeScript (`strict`), Tailwind CSS, Zustand, Framer Motion, React Hook Form + Zod (`4.6.7`) + `@hookform/resolvers` (`7.0.29`), Recharts (`2.15.4`), Vitest + React Testing Library
-- **Containerization:** Docker Compose (`postgres:16-alpine`, FastAPI non-root image, Next.js standalone non-root image)
+- **Backend:** Python 3.12+ (locally run on `3.13.5`), FastAPI, SQLAlchemy 2.0 Async, Pydantic v2, **PostgreSQL `18.6`** (locally verified on `krikbuzz_demo` & `krikbuzz_test`; Docker Compose targets `postgres:16-alpine`), Alembic (`0005_innings_summary`), bcrypt, HS256 JWT, native WebSockets, httpx
+- **Frontend:** **Next.js `16.5.3`** (Turbopack), React 18 (`18.3.1`), TypeScript (`strict`), Tailwind CSS, Zustand, Framer Motion, React Hook Form + Zod (`4.6.7`) + `@hookform/resolvers` (`7.0.29`), Recharts (`2.15.4`), Vitest + React Testing Library
+- **Containerization:** Docker Compose (`postgres:16-alpine`, FastAPI non-root image, Next.js standalone non-root image) — *configuration present; not executed on this Windows 11 Home host.*
 
 ## Prerequisites
-- **Option A (Recommended):** Docker Desktop with Compose v2
-- **Option B (Local):** Python 3.12+, Node.js 20+, PostgreSQL 16
+- **Option A (Docker Compose):** Docker Desktop with Compose v2 (`postgres:16-alpine` target)
+- **Option B (Local — verified here):** Python 3.12+, Node.js 20+, PostgreSQL (`18.6` verified locally; `16+` compatible)
 
 ## Environment Setup
 Never commit `.env` or `.env.local`. Only edit your local copies:
@@ -157,8 +158,10 @@ Set `GEMINI_API_KEY` and optional `GEMINI_MODEL` / timeout variables in `.env`. 
 - **Frontend token storage:** JWT is currently stored in `localStorage` (`krikbuzz_auth_v1`) because the backend returns Bearer tokens in JSON. Upgrade path to `HttpOnly; Secure; SameSite=Lax` cookies is documented in [frontend/README.md](./frontend/README.md).
 - **Gemini live generation:** Configured to `gemini-3.8-flash` (`x-goog-api-key` header auth + shared exponential cooldown). When Gemini returns `429`, `503`, or times out, all callers safely use grounded deterministic fallbacks without blocking scoring or WebSocket delivery.
 - **CricketData quota:** Lifetime Free plan daily quota (`100 hits/day`, soft limit `85`, reserve `10`) is currently exhausted; cached real fixtures remain available with clear `CACHED • QUOTA LIMIT` badges and `Last updated:` timestamps.
-- **Redis live server:** G1 two-instance pub/sub scaling is implemented and verified with automated in-memory fake-Redis tests (`test_redis_scaling_g1.py`). No live Redis server is installed on this Windows host.
-- **PostgreSQL & Docker:** Local verification runs against **PostgreSQL `18.6`** (`krikbuzz_demo` / isolated `krikbuzz_test`); Docker Desktop is not usable on this Windows Home host.
+- **Redis live server:** G1 two-instance pub/sub scaling is implemented and verified with automated in-memory fake-Redis tests (`test_redis_scaling_g1.py`). No live Redis server is installed on this Windows host, and the `redis` Python package must be installed for real multi-instance deployments (`pip install redis`).
+- **50-client WebSocket load test scope:** `test_ws_load_50_clients.py` benchmarks 50 concurrent in-process async clients against `MatchWebSocketManager`; it is **not** a public multi-process deployment benchmark.
+- **PostgreSQL & Docker:** Local verification runs against **PostgreSQL `18.6`** (`krikbuzz_demo` / isolated `krikbuzz_test`); Docker Desktop (`postgres:16-alpine` target) is not usable on this Windows Home host.
+- **Production readiness note:** Do not treat this local verification as full public production certification without deploying a real Redis instance, verifying live Gemini SLA/quota, running behind HTTPS, and considering `HttpOnly` cookie session storage.
 - **Production dependency audit:** `npm audit --omit=dev` reports **0 vulnerabilities** on `next@16.5.3` + `zod@4.6.7` + `@hookform/resolvers@7.0.29`. Full `npm audit` reports dev/test-only findings (`vitest@2.x` / `vite@5.x` / `jsdom`).
 - **React 18 deprecation warning:** Next.js 16 builds cleanly with React 18.3.1, with a deprecation notice that React 18 support will be removed in Next.js 17.
 

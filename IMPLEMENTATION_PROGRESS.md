@@ -510,7 +510,7 @@
   - `npm test`: **`9/9` files, `58/58` tests passed (`exit 0`)** (incl. 4 new tests in `src/__tests__/bonusAndSummary.test.tsx`)
   - `npm run build` (Next.js `16.5.3` Turbopack): **`exit 0`** (7 routes)
 - **Database preservation & security (`krikbuzz_demo`):**
-  - `alembic_version=0005_innings_summary`, `users=7`, `external_matches=151`, `external_match_scorecards=2`, `external_match_commentary=4`, `external_match_predictions=1`, `external_match_chat_messages=1`, `predictions=7`, `chat_messages=34`, `ball_events=9942`, `ball_commentary=9942`, `innings_summaries=0`
+  - `alembic_version=0005_innings_summary`, `users=7`, `external_matches=151`, `external_match_scorecards=3`, `external_match_commentary=4`, `external_match_predictions=1`, `external_match_chat_messages=1`, `predictions=7`, `chat_messages=34`, `ball_events=9942`, `ball_commentary=9942`, `innings_summaries=0`
   - `provider_usage_logs`: `usage_date=2026-12-27, hits_count=13` (**0** outbound CricketData calls)
   - `FRONTEND_SECRET_LEAKS=0`
 - **Documentation updated:** `README.md`, `DEMO_GUIDE.md`, `IMPLEMENTATION_PROGRESS.md`.
@@ -543,7 +543,14 @@
 
 ---
 
-## Remaining Issues / Notes
-- Live PostgreSQL 16 `.env` file has not been created in `D:\K\.env` yet (user should copy `.env.example` → `.env`, fill local PostgreSQL URL + strong `SECRET_KEY` + `ADMIN_EMAIL`/`ADMIN_PASSWORD`, then run `alembic upgrade head` and `python -m db.seed`).
-- Alembic migration was verified end-to-end against SQLite via `command.upgrade(head)` and `command.downgrade(base)`; PostgreSQL 16 migration run awaits your local `D:\K\.env`.
-- Minor internal warning from `python-jose` (`datetime.utcnow()` inside `jose/jwt.py`). Zero warnings from project code.
+## Remaining Issues / Implementation Matrix
+- **Implemented & automated-tested:** Auth/RBAC, canonical event-sourced scoring, demo simulator, WebSocket replay & 50-client in-process load test, predictions & leaderboards (demo + real), fan chat moderation (`422`) & rate limit (`429`), real-match cache/timeout/cooldown reliability, AI commentary/Ask/moderation fallback + Gemini guard/parser, optional Redis pub/sub bridge (mock-tested), AI innings summaries (`0005_innings_summary`), opt-in wicket alerts, offline PWA shell/banner, Voice Ask fallback, `Permissions-Policy: microphone=(self)`.
+- **Verified locally on PostgreSQL `18.6`:** `krikbuzz_demo` & isolated `krikbuzz_test` configured in `backend/.env` and migrated cleanly to **`0005_innings_summary (head)`**. (`postgres:16-alpine` Docker target is configured but not executed on this Windows 11 Home host.)
+- **Implemented, NOT verified against live external infrastructure:**
+  - Real Redis deployment (no Redis server installed locally; `test_redis_scaling_g1.py` uses fake Redis).
+  - Live Gemini (`gemini-3.8-flash`) SLA/generation (deterministic fallback active & verified; not hammered during `429`/timeout cooldown).
+  - CricketData ball-by-ball / over-by-over / FOW (`bbb_enabled=False` across all `151` cached matches; Free-tier daily quota exhausted at `hits_count=13`).
+  - Live browser microphone capture (permission policy updated to `microphone=(self)`, unsupported/supported speech flows unit-tested).
+  - Public production readiness (HTTPS, `HttpOnly` cookies, multi-process load test behind a real load balancer).
+- **Operational note:** Restart the local FastAPI process on `:8000` so it serves `extras_total=None` on Analytics, `GET /api/matches/{match_ref}/innings-summary`, and the updated `Permissions-Policy: camera=(), microphone=(self), geolocation=()` header.
+- **Minor upstream warning:** `python-jose` emits `datetime.utcnow()` deprecation warning inside `jose/jwt.py`.

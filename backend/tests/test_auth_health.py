@@ -103,9 +103,11 @@ async def test_health_exact_contract(client_and_db: AsyncClient):
     res = await client_and_db.get("/api/health")
     assert res.status_code == 200
     assert res.json() == {"status": "ok"}
-    # Security headers present
+    # Security headers present (narrow microphone=(self) for optional Voice Ask; camera/geolocation blocked)
     assert res.headers.get("x-content-type-options") == "nosniff"
     assert res.headers.get("x-frame-options") == "DENY"
+    assert res.headers.get("referrer-policy") == "strict-origin-when-cross-origin"
+    assert res.headers.get("permissions-policy") == "camera=(), microphone=(self), geolocation=()"
 
 
 async def test_root_identity(client_and_db: AsyncClient):
