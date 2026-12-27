@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 from typing import List
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from dotenv import load_dotenv
 
@@ -48,20 +49,49 @@ def get_database_url() -> str:
     )
 
 
+def _normalize_async_database_url(raw_url: str) -> str:
+    """Normalize URL scheme and asyncpg-incompatible SSL query params without logging values."""
+    url = raw_url.strip()
+    if url.startswith("postgresql://"):
+        url = url.replace("postgresql://", "postgresql+asyncpg://", 1)
+    elif url.startswith("postgres://"):
+        url = url.replace("postgres://", "postgresql+asyncpg://", 1)
+    elif url.startswith("sqlite://"):
+        url = url.replace("sqlite://", "sqlite+aiosqlite://", 1)
+
+    if not url.startswith("postgresql+asyncpg://"):
+        return url
+
+    parts = urlsplit(url)
+    if not parts.query:
+        return url
+
+    raw_params = parse_qsl(parts.query, keep_blank_values=True)
+    has_ssl = any(k.lower() == "ssl" for k, _ in raw_params)
+    cleaned_params: list[tuple[str, str]] = []
+    for key, value in raw_params:
+        key_low = key.lower()
+        if key_low == "channel_binding":
+            continue
+        if key_low == "sslmode":
+            if not has_ssl:
+                cleaned_params.append(("ssl", value))
+                has_ssl = True
+            continue
+        cleaned_params.append((key, value))
+
+    new_query = urlencode(cleaned_params, doseq=True)
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, new_query, parts.fragment))
+
+
 def get_async_database_url() -> str:
     """Return async database URL (used by FastAPI SQLAlchemy async engine)."""
     async_url = (os.getenv("ASYNC_DATABASE_URL") or "").strip()
     if async_url:
-        return async_url
+        return _normalize_async_database_url(async_url)
     sync_url = (os.getenv("DATABASE_URL") or "").strip()
     if sync_url:
-        if sync_url.startswith("postgresql://"):
-            return sync_url.replace("postgresql://", "postgresql+asyncpg://", 1)
-        if sync_url.startswith("postgres://"):
-            return sync_url.replace("postgres://", "postgresql+asyncpg://", 1)
-        if sync_url.startswith("sqlite://"):
-            return sync_url.replace("sqlite://", "sqlite+aiosqlite://", 1)
-        return sync_url
+        return _normalize_async_database_url(sync_url)
     raise RuntimeError(
         "ASYNC_DATABASE_URL (or DATABASE_URL) environment variable is required."
     )

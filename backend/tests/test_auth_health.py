@@ -24,7 +24,7 @@ os.environ["ENVIRONMENT"] = "development"
 os.environ["DATABASE_URL"] = "sqlite:///:memory:"
 os.environ["ASYNC_DATABASE_URL"] = "sqlite+aiosqlite:///:memory:"
 
-from core.config import get_secret_key, validate_security_config
+from core.config import get_async_database_url, get_database_url, get_secret_key, validate_security_config
 from core.security import create_access_token, decode_access_token, get_password_hash, verify_password
 from db.models import Base, User, UserRole
 from db.session import get_db
@@ -108,6 +108,57 @@ async def test_health_exact_contract(client_and_db: AsyncClient):
     assert res.headers.get("x-frame-options") == "DENY"
     assert res.headers.get("referrer-policy") == "strict-origin-when-cross-origin"
     assert res.headers.get("permissions-policy") == "camera=(), microphone=(self), geolocation=()"
+
+
+async def test_async_database_url_normalization_and_sync_preserved(monkeypatch):
+    raw_sync = (
+        "postgresql://user%40name:p%3Ass%21word@ep-test.neon.tech:5432/neondb"
+        "?sslmode=require&channel_binding=require&application_name=krikbuzz"
+    )
+    monkeypatch.delenv("ASYNC_DATABASE_URL", raising=False)
+    monkeypatch.setenv("DATABASE_URL", raw_sync)
+
+    # Sync behavior remains completely untouched
+    assert get_database_url() == raw_sync
+    # Async converts scheme, sslmode->ssl, strips channel_binding, preserves credentials & other params
+    assert get_async_database_url() == (
+        "postgresql+asyncpg://user%40name:p%3Ass%21word@ep-test.neon.tech:5432/neondb"
+        "?ssl=require&application_name=krikbuzz"
+    )
+
+    # postgres:// scheme + explicit ASYNC_DATABASE_URL normalization
+    monkeypatch.setenv(
+        "ASYNC_DATABASE_URL",
+        "postgres://u:pw@host.example.com/db?sslmode=require&channel_binding=require",
+    )
+    assert get_async_database_url() == "postgresql+asyncpg://u:pw@host.example.com/db?ssl=require"
+
+    # Existing valid ssl=require preserved and sslmode ignored if both exist
+    monkeypatch.setenv(
+        "ASYNC_DATABASE_URL",
+        "postgresql+asyncpg://u:pw@host.example.com/db?ssl=require&sslmode=require&channel_binding=prefer",
+    )
+    assert get_async_database_url() == "postgresql+asyncpg://u:pw@host.example.com/db?ssl=require"
+
+    # SQLite fallback preserved
+    monkeypatch.setenv("ASYNC_DATABASE_URL", "sqlite:///:memory:")
+    assert get_async_database_url() == "sqlite+aiosqlite:///:memory:"
+
+
+async def test_health_db_logs_only_exception_class_name(client_and_db: AsyncClient, monkeypatch, caplog):
+    import api.health as health_mod
+
+    def _boom():
+        raise RuntimeError("sensitive-dsn-must-never-appear-in-logs")
+
+    monkeypatch.setattr(health_mod, "get_async_engine", _boom)
+    with caplog.at_level("WARNING", logger="krikbuzz.health"):
+        res = await client_and_db.get("/api/health/db")
+
+    assert res.status_code == 200
+    assert res.json() == {"status": "degraded", "database": "unreachable"}
+    assert "RuntimeError" in caplog.text
+    assert "sensitive-dsn-must-never-appear-in-logs" not in caplog.text
 
 
 async def test_root_identity(client_and_db: AsyncClient):
